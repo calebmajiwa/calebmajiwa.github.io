@@ -1,4 +1,5 @@
-"""Refresh the Writing list on index.html from Medium and Substack RSS feeds.
+"""Refresh the Writing list (Medium and Substack RSS) and the Certifications
+list (Credly public badges) on index.html.
 
 Runs daily from .github/workflows/update-writing.yml. Uses only Python's
 standard library. If every feed fails, the page is left unchanged.
@@ -20,6 +21,8 @@ MAX_ITEMS = 20
 PREFERRED = ["Substack", "Medium"]
 PAGE = "index.html"
 START, END = "<!-- WRITING:START -->", "<!-- WRITING:END -->"
+CERT_START, CERT_END = "<!-- CERTS:START -->", "<!-- CERTS:END -->"
+CREDLY_JSON = "https://www.credly.com/users/caleb-majiwa/badges.json"
 
 
 def fetch(url):
@@ -66,7 +69,44 @@ def dedupe(posts):
     return list(best.values())
 
 
+def update_certs(page):
+    """Add any Credly badge not already listed. Never removes existing lines."""
+    import json
+    if CERT_START not in page:
+        return page
+    try:
+        data = json.loads(fetch(CREDLY_JSON)).get("data", [])
+    except Exception as e:
+        print(f"Credly: failed ({e})", file=sys.stderr)
+        return page
+    s, e = page.index(CERT_START) + len(CERT_START), page.index(CERT_END)
+    block = page[s:e]
+    have = [norm(html.unescape(m)) for m in re.findall(r'<a href="[^"]+">(.*?)</a>', block)]
+    new = []
+    for b in sorted(data, key=lambda b: b.get("issued_at_date") or "", reverse=True):
+        name = ((b.get("badge_template") or {}).get("name") or "").strip()
+        if not name or b.get("state") not in (None, "accepted"):
+            continue
+        n = norm(name)
+        if any(h == n or h.startswith(n) or n.startswith(h) for h in have):
+            continue
+        issuers = [x.get("entity", {}).get("name") for x in (b.get("issuer") or {}).get("entities", [])]
+        issuers = ", ".join(i for i in issuers if i) or "Credly"
+        link = f"https://www.credly.com/badges/{b.get('id')}"
+        new.append(f'      <li><a href="{html.escape(link, quote=True)}">{html.escape(name)}</a> ({html.escape(issuers)})</li>')
+        have.append(n)
+    if not new:
+        print(f"Credly: {len(data)} badges, nothing new")
+        return page
+    print(f"Credly: added {len(new)} badge(s)")
+    return page[:s] + "\n" + "\n".join(new) + block + page[e:]
+
+
 def main():
+    page0 = open(PAGE, encoding="utf-8").read()
+    page1 = update_certs(page0)
+    if page1 != page0:
+        open(PAGE, "w", encoding="utf-8").write(page1)
     posts, ok = [], 0
     for source, url in FEEDS:
         try:
