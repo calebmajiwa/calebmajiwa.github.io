@@ -15,6 +15,9 @@ FEEDS = [
     ("Substack", "https://calebmajiwa.substack.com/feed"),
 ]
 MAX_ITEMS = 20
+# When the same article is on several platforms, show it once, from the first
+# platform in this list.
+PREFERRED = ["Substack", "Medium"]
 PAGE = "index.html"
 START, END = "<!-- WRITING:START -->", "<!-- WRITING:END -->"
 
@@ -40,6 +43,27 @@ def items(source, url):
             when = None
         out.append({"title": title, "link": link, "source": source, "when": when})
     return out
+
+
+def norm(title):
+    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def dedupe(posts):
+    best = {}
+    for p in posts:
+        key = norm(p["title"])
+        cur = best.get(key)
+        if cur is None:
+            best[key] = p
+            continue
+        rank = lambda x: PREFERRED.index(x["source"]) if x["source"] in PREFERRED else len(PREFERRED)
+        keep = p if rank(p) < rank(cur) else cur
+        other = cur if keep is p else p
+        if keep["when"] is None:
+            keep["when"] = other["when"]
+        best[key] = keep
+    return list(best.values())
 
 
 def main():
@@ -69,6 +93,7 @@ def main():
                           "source": m.group(3), "when": None})
             seen.add(link)
 
+    posts = dedupe(posts)
     posts.sort(key=lambda p: p["when"].timestamp() if p["when"] else 0, reverse=True)
     lines = [
         f'      <li><a href="{html.escape(p["link"], quote=True)}">{html.escape(p["title"])}</a> ({html.escape(p["source"])})</li>'
