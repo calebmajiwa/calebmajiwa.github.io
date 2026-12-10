@@ -1,0 +1,39 @@
+name: Update writing list
+
+on:
+  schedule:
+    - cron: "0 4 * * *"   # every day at 07:00 Nairobi time
+  workflow_dispatch:       # adds a "Run workflow" button for manual runs
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refresh Writing section from Medium and Substack
+        run: python scripts/update_writing.py
+      - name: Save changes
+        run: |
+          if git diff --quiet; then
+            echo "Nothing new."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+            git add index.html
+            git commit -m "Update writing list"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+        id: save
+      - name: Rebuild the website
+        if: steps.save.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo "Pages will rebuild on its own."
